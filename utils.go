@@ -30,6 +30,16 @@ func getRetryAfterValue(res *http.Response) (*time.Duration, error) {
 }
 
 func getErrorString(res *http.Response) (string, error) {
+	bdy, err := getErrorBody(res)
+	if err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("%s:%s", res.Status, bdy), nil
+}
+
+// getErrorBody reads and closes the response body and returns it without whitespace.
+func getErrorBody(res *http.Response) (string, error) {
 	dta, err := io.ReadAll(res.Body)
 	defer func() { _ = res.Body.Close() }()
 
@@ -37,13 +47,13 @@ func getErrorString(res *http.Response) (string, error) {
 		return "", err
 	}
 
-	return fmt.Sprintf("%s:%s", res.Status, strings.Map(func(r rune) rune {
+	return strings.Map(func(r rune) rune {
 		if unicode.IsSpace(r) || r == '\n' {
 			return -1
 		}
 
 		return r
-	}, string(dta))), nil
+	}, string(dta)), nil
 }
 
 func defaultTrace(c *Client) {

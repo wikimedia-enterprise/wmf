@@ -110,6 +110,12 @@ func TestHTTPErrorText(t *testing.T) {
 	_, err := clt.GetPageHTML(context.Background(), "enwiki", "Earth")
 
 	assert.EqualError(t, err, "wmf api call returned status not 200, 206 or 302 for url "+srv.URL+url+" with error 404 Not Found:{\"error\":\"x\"}")
+
+	var he *HTTPError
+	if assert.True(t, errors.As(err, &he)) {
+		assert.Equal(t, "404 Not Found", he.Status)
+		assert.Equal(t, `{"error":"x"}`, he.Body)
+	}
 }
 
 func TestHTTPErrorWrapped(t *testing.T) {
@@ -235,6 +241,7 @@ func TestAPIErrorWrapped(t *testing.T) {
 func TestGetWikibaseEntityErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
+		id      string // requested entity ID; empty means "Q100"
 		sts     int
 		body    string
 		wantErr error
@@ -250,15 +257,23 @@ func TestGetWikibaseEntityErrors(t *testing.T) {
 		{name: "http 503", sts: http.StatusServiceUnavailable, body: `Not Found upstream`, wantErr: ErrServerError, notErr: ErrEntityNotFound},
 		{name: "api error", sts: http.StatusOK, body: apiErrorBody("maxlag", "lag"), wantErr: ErrMaxLag, wantTxt: "wikibase entity API error: maxlag - lag"},
 		{name: "found", sts: http.StatusOK, body: `{"entities":{"Q100":{"id":"Q100","lastrevid":5}}}`, wantRev: 5},
+		{name: "found with lowercase id", id: "q100", sts: http.StatusOK, body: `{"entities":{"Q100":{"id":"Q100","lastrevid":5}}}`, wantRev: 5},
+		{name: "missing with lowercase id", id: "q100", sts: http.StatusOK, body: `{"entities":{"Q100":{"id":"Q100","missing":true}}}`, wantErr: ErrEntityNotFound},
+		{name: "redirected with lowercase id", id: "q100", sts: http.StatusOK, body: `{"entities":{"Q200":{"id":"Q200","type":"item"}}}`, wantErr: ErrEntityRedirected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clt, _ := newErrorTestClient(t, statusHandler(tc.sts, tc.body, nil))
 
-			rsp, err := clt.GetWikibaseEntity(context.Background(), "enwiki", "Q100")
+			id := tc.id
+			if id == "" {
+				id = "Q100"
+			}
+
+			rsp, err := clt.GetWikibaseEntity(context.Background(), "enwiki", id)
 
 			if tc.wantErr == nil {
-				if assert.NoError(t, err) {
-					assert.Equal(t, tc.wantRev, rsp.Entities["Q100"].LastRevID)
+				if assert.NoError(t, err) && assert.NotNil(t, rsp.Entities[id], "entity found under the requested ID") {
+					assert.Equal(t, tc.wantRev, rsp.Entities[id].LastRevID)
 				}
 				return
 			}
@@ -272,6 +287,21 @@ func TestGetWikibaseEntityErrors(t *testing.T) {
 				assert.EqualError(t, err, tc.wantTxt)
 			}
 		})
+	}
+}
+
+func TestGetWikibaseEntity404(t *testing.T) {
+	clt, _ := newErrorTestClient(t, statusHandler(http.StatusNotFound, `{}`, nil))
+
+	_, err := clt.GetWikibaseEntity(context.Background(), "enwiki", "Q100")
+
+	assert.EqualError(t, err, ErrEntityNotFound.Error(), "text unchanged")
+	assert.True(t, errors.Is(err, ErrEntityNotFound))
+	assert.True(t, errors.Is(err, ErrNotFound))
+
+	var he *HTTPError
+	if assert.True(t, errors.As(err, &he)) {
+		assert.Equal(t, http.StatusNotFound, he.StatusCode)
 	}
 }
 

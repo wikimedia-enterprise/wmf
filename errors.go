@@ -8,6 +8,27 @@ import (
 	"time"
 )
 
+// ErrProjectNotFound appears when project was not found in the site matrix.
+var ErrProjectNotFound = errors.New("project not found")
+
+// ErrLanguageNotFound appears when language was not found in the site matrix.
+var ErrLanguageNotFound = errors.New("language not found")
+
+// ErrPageNotFound appears when page was not found on the website.
+var ErrPageNotFound = errors.New("page not found")
+
+// ErrUserNotFound appears when user was not found in the response payload.
+var ErrUserNotFound = errors.New("user not found")
+
+// ErrHTTPClientNotFound appears http client is set to null when new API client was created.
+var ErrHTTPClientNotFound = errors.New("http client not found")
+
+// ErrLiftWingModelNotFound appears when LiftWing model was not found in the configuration.
+var ErrLiftWingModelNotFound = errors.New("liftwing model not found")
+
+// ErrEntityNotFound appears when a Wikibase entity was not found.
+var ErrEntityNotFound = errors.New("entity not found")
+
 // Sentinels for HTTP failures
 var (
 	// ErrNotFound matches an HTTP 404 answer.
@@ -31,13 +52,15 @@ type HTTPError struct {
 	// It is 0 when the header is absent, an HTTP date, or not a number.
 	RetryAfter time.Duration
 	URL        string
-	// Body is "<status>:<response body without whitespace>".
+	// Status is the HTTP status line, for example "404 Not Found".
+	Status string
+	// Body is the response body without whitespace.
 	Body string
 }
 
 // Error returns the same text the client returned before HTTPError existed.
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("wmf api call returned status not 200, 206 or 302 for url %s with error %s", e.URL, e.Body)
+	return fmt.Sprintf("wmf api call returned status not 200, 206 or 302 for url %s with error %s:%s", e.URL, e.Status, e.Body)
 }
 
 // Is matches the HTTP sentinels by status code.
@@ -69,6 +92,18 @@ var (
 	// ErrReadOnly matches the API error code "readonly".
 	ErrReadOnly = errors.New("readonly")
 )
+
+// Error generic structure for Actions API error response.
+type Error struct {
+	Type      string `json:"type,omitempty"`
+	Message   string `json:"message,omitempty"`
+	Code      string `json:"code,omitempty"`
+	Info      string `json:"info,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	LowLimit  int    `json:"lowlimit,omitempty"`
+	HighLimit int    `json:"highlimit,omitempty"`
+	DocRef    string `json:"docref,omitempty"`
+}
 
 // Error returns the error object as JSON, the text the client returned before Error was an error type.
 func (e *Error) Error() string {

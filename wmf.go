@@ -21,27 +21,6 @@ import (
 	"github.com/avast/retry-go/v4"
 )
 
-// ErrProjectNotFound appears when project was not found in the site matrix.
-var ErrProjectNotFound = errors.New("project not found")
-
-// ErrLanguageNotFound appears when language was not found in the site matrix.
-var ErrLanguageNotFound = errors.New("language not found")
-
-// ErrPageNotFound appears when page was not found on the website.
-var ErrPageNotFound = errors.New("page not found")
-
-// ErrUserNotFound appears when user was not found in the response payload.
-var ErrUserNotFound = errors.New("user not found")
-
-// ErrHTTPClientNotFound appears http client is set to null when new API client was created.
-var ErrHTTPClientNotFound = errors.New("http client not found")
-
-// ErrLiftWingModelNotFound appears when LiftWing model was not found in the configuration.
-var ErrLiftWingModelNotFound = errors.New("liftwing model not found")
-
-// ErrEntityNotFound appears when a Wikibase entity was not found.
-var ErrEntityNotFound = errors.New("entity not found")
-
 // AllPagesGetter interface for all pages enumeration in specific namespace.
 type AllPagesGetter interface {
 	GetAllPages(ctx context.Context, dtb string, cbk func([]*Page), ops ...func(*url.Values)) error
@@ -197,18 +176,6 @@ type Response struct {
 	Error         *Error            `json:"error,omitempty"`
 	ServedBy      string            `json:"servedby,omitempty"`
 	SiteMatrix    *SiteMatrix       `json:"sitematrix,omitempty"`
-}
-
-// Error generic structure for Actions API error response.
-type Error struct {
-	Type      string `json:"type,omitempty"`
-	Message   string `json:"message,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Info      string `json:"info,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
-	LowLimit  int    `json:"lowlimit,omitempty"`
-	HighLimit int    `json:"highlimit,omitempty"`
-	DocRef    string `json:"docref,omitempty"`
 }
 
 // Query response type for the Actions API if you run a query request.
@@ -866,12 +833,12 @@ func (c *Client) doUntraced(clt *http.Client, req *http.Request) (*http.Response
 	}
 
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusFound && res.StatusCode != http.StatusPartialContent {
-		dta, err := getErrorString(res)
+		bdy, err := getErrorBody(res)
 		if err != nil {
 			return nil, retry.Unrecoverable(err)
 		}
 
-		herr := &HTTPError{StatusCode: res.StatusCode, URL: req.URL.String(), Body: dta}
+		herr := &HTTPError{StatusCode: res.StatusCode, Status: res.Status, URL: req.URL.String(), Body: bdy}
 		if rtv, err := getRetryAfterValue(res); err == nil && rtv != nil {
 			herr.RetryAfter = *rtv
 		}
@@ -2125,22 +2092,16 @@ func (c *Client) GetWikibaseEntity(ctx context.Context, dtb string, entityID str
 		return nil, fmt.Errorf("error creating request for Wikibase entity, %w", err)
 	}
 
+	// do returns an error for every status other than 200, 206 and 302.
 	res, err := c.do(c.HTTPClient, req)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, ErrEntityNotFound
+			// Keep the ErrEntityNotFound text; the error also matches ErrNotFound and the *HTTPError.
+			err = &textError{msg: ErrEntityNotFound.Error(), err: errors.Join(ErrEntityNotFound, err)}
 		}
 		return nil, err
 	}
 	defer closeRespBody(res.Body)
-
-	if res.StatusCode == http.StatusNotFound {
-		return nil, ErrEntityNotFound
-	}
-
-	if res.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP error %d: %s", res.StatusCode, res.Status)
-	}
 
 	rsp := new(WikibaseEntityResponse)
 
@@ -2155,12 +2116,24 @@ func (c *Client) GetWikibaseEntity(ctx context.Context, dtb string, entityID str
 
 	entity, ok := rsp.Entities[entityID]
 
+	if !ok {
+		for id, ent := range rsp.Entities {
+			if strings.EqualFold(id, entityID) {
+				entity, ok = ent, true
+				rsp.Entities[entityID] = ent
+				break
+			}
+		}
+	}
+
 	switch {
 	case ok && entity.Missing:
 		err = ErrEntityNotFound
 		return nil, err
 	case !ok && len(rsp.Entities) == 1:
 		// Special:EntityData follows redirects: a merged entity comes back under its target ID.
+		// Example: Q100 was merged into Q200. Special:EntityData/Q100.json then answers
+		// {"entities":{"Q200":{"id":"Q200",...}}}, with no "Q100" key.
 		err = ErrEntityRedirected
 		return nil, err
 	case !ok:

@@ -21,27 +21,6 @@ import (
 	"github.com/avast/retry-go/v4"
 )
 
-// ErrProjectNotFound appears when project was not found in the site matrix.
-var ErrProjectNotFound = errors.New("project not found")
-
-// ErrLanguageNotFound appears when language was not found in the site matrix.
-var ErrLanguageNotFound = errors.New("language not found")
-
-// ErrPageNotFound appears when page was not found on the website.
-var ErrPageNotFound = errors.New("page not found")
-
-// ErrUserNotFound appears when user was not found in the response payload.
-var ErrUserNotFound = errors.New("user not found")
-
-// ErrHTTPClientNotFound appears http client is set to null when new API client was created.
-var ErrHTTPClientNotFound = errors.New("http client not found")
-
-// ErrLiftWingModelNotFound appears when LiftWing model was not found in the configuration.
-var ErrLiftWingModelNotFound = errors.New("liftwing model not found")
-
-// ErrEntityNotFound appears when a Wikibase entity was not found.
-var ErrEntityNotFound = errors.New("entity not found")
-
 // AllPagesGetter interface for all pages enumeration in specific namespace.
 type AllPagesGetter interface {
 	GetAllPages(ctx context.Context, dtb string, cbk func([]*Page), ops ...func(*url.Values)) error
@@ -197,18 +176,6 @@ type Response struct {
 	Error         *Error            `json:"error,omitempty"`
 	ServedBy      string            `json:"servedby,omitempty"`
 	SiteMatrix    *SiteMatrix       `json:"sitematrix,omitempty"`
-}
-
-// Error generic structure for Actions API error response.
-type Error struct {
-	Type      string `json:"type,omitempty"`
-	Message   string `json:"message,omitempty"`
-	Code      string `json:"code,omitempty"`
-	Info      string `json:"info,omitempty"`
-	Limit     int    `json:"limit,omitempty"`
-	LowLimit  int    `json:"lowlimit,omitempty"`
-	HighLimit int    `json:"highlimit,omitempty"`
-	DocRef    string `json:"docref,omitempty"`
 }
 
 // Query response type for the Actions API if you run a query request.
@@ -866,13 +833,17 @@ func (c *Client) doUntraced(clt *http.Client, req *http.Request) (*http.Response
 	}
 
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusFound && res.StatusCode != http.StatusPartialContent {
-		dta, err := getErrorString(res)
+		bdy, err := getErrorBody(res)
 		if err != nil {
 			return nil, retry.Unrecoverable(err)
 		}
 
-		rer := fmt.Errorf("wmf api call returned status not 200, 206 or 302 for url %s with error %s", req.URL.String(), dta)
-		return nil, retry.Unrecoverable(rer)
+		herr := &HTTPError{StatusCode: res.StatusCode, Status: res.Status, URL: req.URL.String(), Body: bdy}
+		if rtv, err := getRetryAfterValue(res); err == nil && rtv != nil {
+			herr.RetryAfter = *rtv
+		}
+
+		return nil, retry.Unrecoverable(herr)
 	}
 
 	return res, nil
@@ -943,7 +914,7 @@ func (c *Client) GetAllPages(ctx context.Context, dtb string, cbk func([]*Page),
 
 		res, err := c.do(c.HTTPClient, req)
 		if err != nil {
-			return fmt.Errorf("URL: %s\nMethod: %s\nHeaders: %v\nQueryParams: %s\nError: %v", req.URL.String(),
+			return fmt.Errorf("URL: %s\nMethod: %s\nHeaders: %v\nQueryParams: %s\nError: %w", req.URL.String(),
 				req.Method,
 				req.Header,
 				bdy.Encode(),
@@ -956,8 +927,8 @@ func (c *Client) GetAllPages(ctx context.Context, dtb string, cbk func([]*Page),
 			return err
 		}
 
-		if err := getResponseError(rsp); err != nil {
-			return fmt.Errorf("%s:%v", http.StatusText(res.StatusCode), err)
+		if err := rsp.Error; err != nil {
+			return fmt.Errorf("%s:%w", http.StatusText(res.StatusCode), err)
 		}
 
 		pgs <- rsp.Query.AllPages
@@ -1039,8 +1010,8 @@ func (c *Client) GetPages(ctx context.Context, dtb string, tls []string, ops ...
 			return nil, err
 		}
 
-		if err := getResponseError(rsp); err != nil {
-			return nil, fmt.Errorf("%s:%v", http.StatusText(res.StatusCode), err)
+		if err := rsp.Error; err != nil {
+			return nil, fmt.Errorf("%s:%w", http.StatusText(res.StatusCode), err)
 		}
 
 		if rsp.Query != nil {
@@ -1319,7 +1290,7 @@ func (c *Client) sendRequest(ctx context.Context, database string, args url.Valu
 
 	res, err := c.do(c.HTTPClient, req)
 	if err != nil {
-		return nil, fmt.Errorf("URL: %s\nMethod: %s\nHeaders: %v\nQueryParams: %s\nError: %v", req.URL.String(),
+		return nil, fmt.Errorf("URL: %s\nMethod: %s\nHeaders: %v\nQueryParams: %s\nError: %w", req.URL.String(),
 			req.Method,
 			req.Header,
 			args.Encode(),
@@ -1333,8 +1304,8 @@ func (c *Client) sendRequest(ctx context.Context, database string, args url.Valu
 		return nil, fmt.Errorf("error decoding into JSON: %w", err)
 	}
 
-	if err := getResponseError(rsp); err != nil {
-		return nil, fmt.Errorf("error returned by WMF - %s:%v", http.StatusText(res.StatusCode), err)
+	if err := rsp.Error; err != nil {
+		return nil, fmt.Errorf("error returned by WMF - %s:%w", http.StatusText(res.StatusCode), err)
 	}
 
 	if len(rsp.Query.Pages) > 0 {
@@ -1378,7 +1349,7 @@ func (c *Client) GetAllRevisions(ctx context.Context, database string, pageid in
 		res, err := c.do(c.HTTPClient, req)
 
 		if err != nil {
-			return nil, fmt.Errorf("URL: %s\nMethod: %s\nHeaders: %v\nQueryParams: %s\nError: %v", req.URL.String(),
+			return nil, fmt.Errorf("URL: %s\nMethod: %s\nHeaders: %v\nQueryParams: %s\nError: %w", req.URL.String(),
 				req.Method,
 				req.Header,
 				bdy.Encode(),
@@ -1392,8 +1363,8 @@ func (c *Client) GetAllRevisions(ctx context.Context, database string, pageid in
 			return nil, fmt.Errorf("error decoding into JSON: %w", err)
 		}
 
-		if err := getResponseError(rsp); err != nil {
-			return nil, fmt.Errorf("error returned by WMF - %s:%v", http.StatusText(res.StatusCode), err)
+		if err := rsp.Error; err != nil {
+			return nil, fmt.Errorf("error returned by WMF - %s:%w", http.StatusText(res.StatusCode), err)
 		}
 
 		if len(rsp.Query.Pages) > 0 {
@@ -1481,8 +1452,8 @@ func (c *Client) GetLanguages(ctx context.Context, dtb string, ops ...func(*url.
 		return nil, fmt.Errorf("error decoding response for languages, %w", err)
 	}
 
-	if err = getResponseError(rsp); err != nil {
-		ser := fmt.Errorf("%s:%v", http.StatusText(res.StatusCode), err)
+	if err := rsp.Error; err != nil {
+		ser := fmt.Errorf("%s:%w", http.StatusText(res.StatusCode), err)
 		end(ser, "response error")
 		return nil, fmt.Errorf("error fetching languages, %w", ser)
 	}
@@ -1617,9 +1588,9 @@ func (c *Client) GetNamespaces(ctx context.Context, dtb string, ops ...func(*url
 		return nil, err
 	}
 
-	if err := getResponseError(rsp); err != nil {
+	if err := rsp.Error; err != nil {
 		end(err, "response error")
-		return nil, fmt.Errorf("%s:%v", http.StatusText(res.StatusCode), err)
+		return nil, fmt.Errorf("%s:%w", http.StatusText(res.StatusCode), err)
 	}
 
 	nss := []*Namespace{}
@@ -1673,7 +1644,7 @@ func (c *Client) GetRandomPages(ctx context.Context, dtb string, ops ...func(*ur
 	}
 
 	if rsp.Error != nil {
-		ser := fmt.Errorf("%s:%v", http.StatusText(res.StatusCode), errors.New(rsp.Error.Info))
+		ser := fmt.Errorf("%s:%w", http.StatusText(res.StatusCode), &textError{msg: rsp.Error.Info, err: rsp.Error})
 		end(ser, "response error")
 		return nil, ser
 	}
@@ -1728,8 +1699,8 @@ func (c *Client) GetUsers(ctx context.Context, dtb string, ids []int, ops ...fun
 		return nil, err
 	}
 
-	if err := getResponseError(rsp); err != nil {
-		ser := fmt.Errorf("%s:%v", http.StatusText(res.StatusCode), err)
+	if err := rsp.Error; err != nil {
+		ser := fmt.Errorf("%s:%w", http.StatusText(res.StatusCode), err)
 		end(ser, "response error")
 		return nil, ser
 	}
@@ -2121,22 +2092,16 @@ func (c *Client) GetWikibaseEntity(ctx context.Context, dtb string, entityID str
 		return nil, fmt.Errorf("error creating request for Wikibase entity, %w", err)
 	}
 
+	// do returns an error for every status other than 200, 206 and 302.
 	res, err := c.do(c.HTTPClient, req)
 	if err != nil {
-		if strings.Contains(err.Error(), "404") || strings.Contains(err.Error(), "Not Found") {
-			return nil, ErrEntityNotFound
+		if errors.Is(err, ErrNotFound) {
+			// Keep the ErrEntityNotFound text; the error also matches ErrNotFound and the *HTTPError.
+			err = &textError{msg: ErrEntityNotFound.Error(), err: errors.Join(ErrEntityNotFound, err)}
 		}
 		return nil, err
 	}
 	defer closeRespBody(res.Body)
-
-	if res.StatusCode == http.StatusNotFound {
-		return nil, ErrEntityNotFound
-	}
-
-	if res.StatusCode >= 400 {
-		return nil, fmt.Errorf("HTTP error %d: %s", res.StatusCode, res.Status)
-	}
 
 	rsp := new(WikibaseEntityResponse)
 
@@ -2145,21 +2110,33 @@ func (c *Client) GetWikibaseEntity(ctx context.Context, dtb string, entityID str
 	}
 
 	if rsp.Error != nil {
-		err = fmt.Errorf("wikibase entity API error: %s - %s", rsp.Error.Code, rsp.Error.Info)
+		err = &textError{msg: fmt.Sprintf("wikibase entity API error: %s - %s", rsp.Error.Code, rsp.Error.Info), err: rsp.Error}
 		return nil, err
 	}
 
-	if rsp.Entities != nil {
-		if entity, ok := rsp.Entities[entityID]; ok {
-			if entity.Missing {
-				err = ErrEntityNotFound
-				return nil, err
+	entity, ok := rsp.Entities[entityID]
+
+	if !ok {
+		for id, ent := range rsp.Entities {
+			if strings.EqualFold(id, entityID) {
+				entity, ok = ent, true
+				rsp.Entities[entityID] = ent
+				break
 			}
-		} else {
-			err = ErrEntityNotFound
-			return nil, err
 		}
-	} else {
+	}
+
+	switch {
+	case ok && entity.Missing:
+		err = ErrEntityNotFound
+		return nil, err
+	case !ok && len(rsp.Entities) == 1:
+		// Special:EntityData follows redirects: a merged entity comes back under its target ID.
+		// Example: Q100 was merged into Q200. Special:EntityData/Q100.json then answers
+		// {"entities":{"Q200":{"id":"Q200",...}}}, with no "Q100" key.
+		err = ErrEntityRedirected
+		return nil, err
+	case !ok:
 		err = ErrEntityNotFound
 		return nil, err
 	}

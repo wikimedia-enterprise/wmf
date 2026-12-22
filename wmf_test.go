@@ -2802,3 +2802,21 @@ func TestGetPagesByRevisions(t *testing.T) {
 		suite.Run(t, testCase)
 	}
 }
+
+func TestRevisionHiddenMarkers(t *testing.T) {
+	var hidden Revision
+	err := json.Unmarshal([]byte(`{"revid":2570249107,"parentid":2545414426,"commenthidden":true,"userhidden":true,"sha1hidden":true}`), &hidden)
+	assert.NoError(t, err)
+	assert.Equal(t, 2570249107, hidden.RevID)
+	assert.Equal(t, 2545414426, hidden.ParentID)
+	assert.True(t, hidden.UserHidden)
+	assert.True(t, hidden.CommentHidden)
+	assert.True(t, hidden.SHA1Hidden)
+
+	var visible Revision
+	err = json.Unmarshal([]byte(`{"revid":1}`), &visible)
+	assert.NoError(t, err)
+	assert.False(t, visible.UserHidden)
+	assert.False(t, visible.CommentHidden)
+	assert.False(t, visible.SHA1Hidden)
+}

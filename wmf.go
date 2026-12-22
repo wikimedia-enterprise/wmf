@@ -238,6 +238,12 @@ type Revision struct {
 	Slots     *Slots     `json:"slots"`
 	Comment   string     `json:"comment"`
 	Tags      []string   `json:"tags"`
+	// true when the revision's user is hidden (revision deletion).
+	UserHidden bool `json:"userhidden,omitempty"`
+	// true when the revision's comment is hidden (revision deletion).
+	CommentHidden bool `json:"commenthidden,omitempty"`
+	// true when the revision's text is hidden (revision deletion); needs rvprop=sha1.
+	SHA1Hidden bool `json:"sha1hidden,omitempty"`
 }
 
 // Slots revision slots data structure for Actions API.
